@@ -1,118 +1,70 @@
-import os
+"""Loads the trained models and scores flows. Training: scripts/train_pipeline.py"""
 import json
+from pathlib import Path
+
+import joblib
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier, IsolationForest
-from sklearn.preprocessing import RobustScaler
-import joblib
+import shap
+import sklearn
 
-class LCCDE_Engine:
-    """
-    Leader Class & Confidence Decision Ensemble (LCCDE)
-    Combines XGBoost, LightGBM, and CatBoost (mocked here with RF for instant out-of-box demo).
-    """
-    def __init__(self):
-        self.scaler = RobustScaler()
-        self.supervised_model = RandomForestClassifier(n_estimators=50, random_state=42)
-        self.anomaly_detector = IsolationForest(n_estimators=100, contamination=0.01, random_state=42)
-        self.is_trained = False
-        
-        # Attack mapping (0: Normal, 1: DoS, 2: PortScan, 3: BruteForce, 4: WebAttack)
-        self.class_mapping = {
-            0: "Normal",
-            1: "DoS / DDoS",
-            2: "PortScan",
-            3: "Brute Force",
-            4: "Web Attack"
-        }
+from src.flow import FEATURE_NAMES
 
-    def _train_dummy_if_needed(self):
-        # 1. Attempt to load production serialized models first
-        try:
-            model_dir = os.path.join(os.path.dirname(__file__), "../../models_saved")
-            if os.path.exists(os.path.join(model_dir, "lccde_supervised.pkl")):
-                print("[*] Loading serialized ML models from disk (/models_saved)...")
-                self.scaler = joblib.load(os.path.join(model_dir, "robust_scaler.pkl"))
-                self.supervised_model = joblib.load(os.path.join(model_dir, "lccde_supervised.pkl"))
-                self.anomaly_detector = joblib.load(os.path.join(model_dir, "anomaly_detector.pkl"))
-                self.is_trained = True
-                print("[+] Models successfully loaded into memory.")
-                return
-        except Exception as e:
-            print(f"[-] Failed to load models: {e}. Falling back to instant demo mode.")
+MODEL_DIR = Path(__file__).resolve().parents[2] / "models_saved"
+BENIGN = "BENIGN"
 
-        # 2. Fallback: Instant Demo Mode (generates synthetic data if .pkl missing)
-        if self.is_trained:
-            return
-            
-        print("[*] Instant Demo Mode: Training ML models on synthetic flow data...")
-        X_dummy = np.random.rand(500, 78)
-        X_dummy[100:200, 0] = X_dummy[100:200, 0] * 10
-        X_dummy[200:300, 1] = X_dummy[200:300, 1] * 5 
-        
-        y_dummy = np.random.choice([0, 1, 2, 3, 4], 500)
-        
-        self.scaler.fit(X_dummy)
-        X_scaled = self.scaler.transform(X_dummy)
-        
-        self.supervised_model.fit(X_scaled, y_dummy)
-        self.anomaly_detector.fit(X_scaled[y_dummy == 0])
-        self.is_trained = True
-        print("[+] Instant Demo Models ready.")
+MITRE = {
+    "DoS": "T1499 - Endpoint Denial of Service",
+    "BruteForce": "T1110 - Brute Force",
+    "Bot": "T1071 - Application Layer Protocol",
+    "WebAttack": "T1190 - Exploit Public-Facing Application",
+    "PortScan": "T1046 - Network Service Discovery",
+    "HostSweep": "T1018 - Remote System Discovery",
+    "ConnectionFlood": "T1499.002 - Service Exhaustion Flood",
+    "SlowDoS": "T1499.002 - Service Exhaustion Flood",
+    "SYNFlood": "T1499.001 - OS Exhaustion Flood",
+}
 
-    def predict(self, features: list):
-        if not self.is_trained:
-            self._train_dummy_if_needed()
-            
-        X = np.array([features])
-        X_scaled = self.scaler.transform(X)
-        
-        # 1. Check Zero-Day Anomaly (Tier 2)
-        anomaly_score = self.anomaly_detector.decision_function(X_scaled)[0]
-        is_anomaly = self.anomaly_detector.predict(X_scaled)[0] == -1
-        
-        if is_anomaly and anomaly_score < -0.1:
-            return {
-                "prediction": "Zero-Day Anomaly",
-                "confidence": round(abs(anomaly_score) * 100, 2),
-                "is_threat": True,
-                "mitre_tactic": "T1190 - Exploit Public-Facing App",
-                "shap_values": self._generate_shap(X_scaled, is_anomaly=True)
-            }
-            
-        # 2. Check Known Signatures (Tier 1 - LCCDE)
-        probs = self.supervised_model.predict_proba(X_scaled)[0]
-        class_idx = np.argmax(probs)
-        confidence = probs[class_idx]
-        
-        pred_label = self.class_mapping.get(class_idx, "Unknown")
-        is_threat = class_idx != 0
-        
-        mitre_map = {
-            "DoS / DDoS": "T1498 - Network Denial of Service",
-            "PortScan": "T1046 - Network Service Discovery",
-            "Brute Force": "T1110 - Brute Force",
-            "Web Attack": "T1210 - Exploitation of Remote Services",
-            "Normal": "None"
-        }
-        
-        return {
-            "prediction": pred_label,
-            "confidence": round(confidence * 100, 2),
-            "is_threat": is_threat,
-            "mitre_tactic": mitre_map.get(pred_label, "Unknown"),
-            "shap_values": self._generate_shap(X_scaled) if is_threat else []
-        }
-        
-    def _generate_shap(self, X_scaled, is_anomaly=False):
-        # Simulating TreeSHAP output for the UI waterfall chart
-        # In a real environment, `shap.TreeExplainer(model).shap_values(X)` is used.
-        features = ["Flow_IAT_Mean", "Bwd_Packet_Length_Std", "SYN_Flag_Count", "Fwd_Packets_s", "Dst_Port"]
-        impacts = np.random.uniform(0.1, 0.6, 5)
-        impacts = sorted(impacts, reverse=True)
-        
-        return [
-            {"feature": f, "impact": round(i, 3)} for f, i in zip(features, impacts)
-        ]
 
-ml_engine = LCCDE_Engine()
+def to_log(X):
+    return np.log1p(X)
+
+
+class MLEngine:
+    def __init__(self, model_dir=MODEL_DIR):
+        model_dir = Path(model_dir)
+        self.meta = json.loads((model_dir / "metadata.json").read_text())
+        if self.meta["features"] != FEATURE_NAMES:
+            raise RuntimeError("Saved model expects different features; run scripts/train_pipeline.py")
+        if self.meta["sklearn"] != sklearn.__version__:
+            raise RuntimeError(
+                f"Model was trained with scikit-learn {self.meta['sklearn']}, found {sklearn.__version__}")
+        self.classifier = joblib.load(model_dir / "classifier.joblib")
+        self.classifier.n_jobs = 1  # thread start-up costs more than scoring one flow
+        self.anomaly = joblib.load(model_dir / "anomaly.joblib")
+        self.classes = list(self.classifier.classes_)
+        self.explainer = shap.TreeExplainer(self.classifier)
+
+    def predict(self, features: dict, baseline=None) -> dict:
+        X = pd.DataFrame([[features[n] for n in FEATURE_NAMES]], columns=FEATURE_NAMES, dtype=float)
+        probs = dict(zip(self.classes, self.classifier.predict_proba(X)[0]))
+        attack_score = 1.0 - probs[BENIGN]
+        result = {"prediction": "Normal", "detector": "classifier", "score": float(probs[BENIGN]),
+                  "is_threat": False, "mitre": None, "explanation": []}
+        if baseline and baseline.is_normal(X):  # fits this network's own traffic
+            return result
+        if attack_score >= self.meta["attack_threshold"]:
+            label = max((c for c in self.classes if c != BENIGN), key=probs.get)
+            result.update(prediction=label, score=float(attack_score), is_threat=True,
+                          mitre=MITRE[label], explanation=self.explain(X, label))
+        elif baseline or self.anomaly.score_samples(to_log(X))[0] < self.meta["anomaly_threshold"]:
+            # Low-confidence hint for an analyst: never blocked on.
+            result.update(prediction="Anomaly", detector="anomaly", score=float(attack_score), is_threat=True)
+        return result
+
+    def explain(self, X, label, top=6) -> list[dict]:
+        """SHAP values: how far each feature moved P(label) from its average."""
+        values = self.explainer.shap_values(X, check_additivity=False)[0, :, self.classes.index(label)]
+        order = np.argsort(-np.abs(values))[:top]
+        return [{"feature": FEATURE_NAMES[i], "value": float(X.iloc[0, i]), "impact": round(float(values[i]), 4)}
+                for i in order]

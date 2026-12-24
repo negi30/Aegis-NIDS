@@ -1,102 +1,103 @@
-import time
+"""Live capture with scapy."""
+import logging
 import threading
-import random
-import asyncio
-from collections import defaultdict
-try:
-    from scapy.all import sniff, IP, TCP, UDP
-except ImportError:
-    pass
+import time
 
-class BackgroundSniffer:
-    def __init__(self, broadcast_callback, ml_predict_callback):
-        self.is_running = False
-        self.thread = None
-        self.broadcast = broadcast_callback
-        self.ml_predict = ml_predict_callback
-        self.active_flows = defaultdict(lambda: {
-            "packet_count": 0, "total_bytes": 0, "start_time": time.time(),
-            "last_time": time.time(), "syn_count": 0, "src_ip": "", "dst_ip": "", "proto": ""
-        })
+from scapy.all import IP, TCP, UDP, AsyncSniffer, IPv6
+
+from src.detector import Detector
+from src.flow import Packet
+from src.models.baseline import Baseline
+
+log = logging.getLogger("aegis.sniffer")
+UI_PACKETS_PER_SECOND = 20
+
+
+def parse(pkt) -> Packet | None:
+    if IP in pkt:
+        ip = pkt[IP]
+        ip_payload = ip.len - ip.ihl * 4 if ip.len else len(ip.payload)
+    elif IPv6 in pkt:
+        ip = pkt[IPv6]
+        ip_payload = ip.plen if ip.plen else len(ip.payload)
+    else:
+        return None
+    # Payload comes from the IP length, so Ethernet padding is not counted.
+    if TCP in pkt:
+        l4 = pkt[TCP]
+        header = l4.dataofs * 4 if l4.dataofs else len(l4) - len(l4.payload)
+        return Packet(float(pkt.time), ip.src, ip.dst, l4.sport, l4.dport, "TCP",
+                      max(0, ip_payload - header), str(l4.flags))
+    if UDP in pkt:
+        l4 = pkt[UDP]
+        return Packet(float(pkt.time), ip.src, ip.dst, l4.sport, l4.dport, "UDP", max(0, ip_payload - 8))
+    return None
+
+
+class LiveSniffer:
+    def __init__(self, engine, emit, iface=None, baseline=None):
+        self.engine = engine
+        self.emit = emit
+        self.iface = iface
+        self.baseline = baseline or Baseline.load()
         self.lock = threading.Lock()
+        self.capture = None
+        self.stopping = threading.Event()
+        self.detector = None
+        self._second, self._shown = 0, 0
 
-    def packet_callback(self, packet):
-        if not self.is_running or IP not in packet:
+    @property
+    def running(self):
+        return self.capture is not None
+
+    def status(self):
+        return {"type": "status", "active": self.running, "calibrated": self.baseline is not None}
+
+    def _on_packet(self, pkt):
+        p = parse(pkt)
+        if p is None:
             return
-            
-        src_ip = packet[IP].src
-        dst_ip = packet[IP].dst
-        
-        sport, dport = 0, 0
-        syn_flag = 0
-        proto_name = "IP"
-        
-        if TCP in packet:
-            sport = packet[TCP].sport
-            dport = packet[TCP].dport
-            proto_name = "TCP"
-            if packet[TCP].flags == 'S':
-                syn_flag = 1
-        elif UDP in packet:
-            sport = packet[UDP].sport
-            dport = packet[UDP].dport
-            proto_name = "UDP"
+        self.detector.packet(p)
+        if int(p.ts) != self._second:
+            self._second, self._shown = int(p.ts), 0
+        if self._shown < UI_PACKETS_PER_SECOND:  # the feed is a sample; detection sees everything
+            self._shown += 1
+            self.emit({"type": "raw_packet", "src": f"{p.src}:{p.sport}", "dst": f"{p.dst}:{p.dport}",
+                       "proto": p.proto, "len": len(pkt)})
 
-        # 1. Send raw packet to frontend UI instantly
-        self.broadcast({
-            "type": "raw_packet",
-            "src": f"{src_ip}:{sport}",
-            "dst": f"{dst_ip}:{dport}",
-            "proto": proto_name,
-            "len": len(packet)
-        })
-
-        # 2. Aggregate flow for ML Engine
-        flow_key = f"{src_ip}:{sport}-{dst_ip}:{dport}-{proto_name}"
-        with self.lock:
-            flow = self.active_flows[flow_key]
-            flow["packet_count"] += 1
-            flow["total_bytes"] += len(packet)
-            flow["last_time"] = time.time()
-            flow["syn_count"] += syn_flag
-            flow["src_ip"] = src_ip
-            flow["dst_ip"] = dst_ip
-
-    def flow_flusher(self):
-        while self.is_running:
-            time.sleep(1)
-            current_time = time.time()
-            with self.lock:
-                keys_to_delete = []
-                for key, flow in self.active_flows.items():
-                    if current_time - flow["last_time"] > 2.0: # 2s timeout
-                        if flow["packet_count"] > 2:
-                            features = [random.uniform(0, 0.1) for _ in range(78)]
-                            features[0] = flow["packet_count"] / (flow["last_time"] - flow["start_time"] + 0.001)
-                            features[1] = flow["total_bytes"]
-                            features[2] = flow["syn_count"]
-                            # Trigger ML prediction internally
-                            self.ml_predict(features, flow["src_ip"], flow["dst_ip"])
-                        keys_to_delete.append(key)
-                for key in keys_to_delete:
-                    del self.active_flows[key]
-
-    def _start_sniffing(self):
-        try:
-            sniff(prn=self.packet_callback, store=0, stop_filter=lambda x: not self.is_running)
-        except PermissionError:
-            self.broadcast({"type": "error", "msg": "Permission Denied. You must run the server with 'sudo' to sniff packets."})
-            self.is_running = False
+    def _tick(self, stopping, detector):
+        while not stopping.wait(1):
+            try:
+                detector.tick(time.time())
+            except Exception:
+                log.exception("Scoring failed")
 
     def start(self):
-        if self.is_running: return
-        self.is_running = True
-        self.thread = threading.Thread(target=self._start_sniffing, daemon=True)
-        self.flusher_thread = threading.Thread(target=self.flow_flusher, daemon=True)
-        self.thread.start()
-        self.flusher_thread.start()
-        self.broadcast({"type": "status", "msg": "Live Tap ACTIVE"})
+        with self.lock:
+            if self.capture:
+                return
+            self.detector = Detector(self.engine, self.emit, baseline=self.baseline)
+            ready = threading.Event()
+            capture = AsyncSniffer(prn=self._on_packet, store=False, iface=self.iface, started_callback=ready.set)
+            capture.start()
+            # An unprivileged capture dies in its thread without calling back.
+            deadline = time.time() + 5
+            while not ready.is_set() and capture.thread.is_alive() and time.time() < deadline:
+                time.sleep(0.05)
+            if not ready.is_set():
+                self.emit({"type": "error", "msg": "Could not capture packets. Run the server with sudo."})
+                return
+            self.capture = capture
+            self.stopping = threading.Event()
+            threading.Thread(target=self._tick, args=(self.stopping, self.detector), daemon=True).start()
+        self.emit(self.status())
 
     def stop(self):
-        self.is_running = False
-        self.broadcast({"type": "status", "msg": "Live Tap OFFLINE"})
+        with self.lock:
+            if not self.capture:
+                return
+            self.stopping.set()
+            if self.capture.running:
+                self.capture.stop(join=False)
+            self.capture = None
+        self.emit(self.status())

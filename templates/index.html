@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aegis-NIDS | Enterprise SOC</title>
+    <title>Aegis-NIDS</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -79,7 +79,8 @@
             
             {% if not demo_mode %}
             <div class="premium-panel p-4 flex flex-col h-2/5 overflow-hidden relative bg-[#050505]">
-                <h2 class="text-gray-500 font-medium text-xs tracking-widest uppercase flex-shrink-0 mb-2 font-mono">Terminal: Raw Packets</h2>
+                <h2 class="text-gray-500 font-medium text-xs tracking-widest uppercase flex-shrink-0 mb-2 font-mono">Raw Packets (sampled)</h2>
+                <div id="calibration" class="text-[10px] text-gray-500 mb-1"></div>
                 <div id="packet-feed" class="flex-1 overflow-y-auto pr-2 font-mono text-[10px] text-gray-400 space-y-1">
                     <div class="text-gray-600">Waiting for Live Tap...</div>
                 </div>
@@ -90,10 +91,10 @@
         <!-- Middle Col: Explainability -->
         <div class="col-span-5 premium-panel p-6 flex flex-col h-full relative">
             <div class="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-red-600 to-transparent opacity-50"></div>
-            <h2 class="text-gray-300 font-medium text-sm mb-4 tracking-widest uppercase">Explainable AI (TreeSHAP)</h2>
+            <h2 class="text-gray-300 font-medium text-sm mb-4 tracking-widest uppercase">Why it was flagged</h2>
             <div class="flex-1 flex flex-col items-center justify-center">
                 <div id="shap-target" class="text-center text-gray-600 text-sm font-light w-full h-full flex flex-col items-center justify-center">
-                    Select a threat from the feed to view feature attributions
+                    Select a detection from the feed
                 </div>
                 <canvas id="shapChart" class="hidden"></canvas>
             </div>
@@ -102,172 +103,130 @@
         <!-- Right Col: Active Defense & Control -->
         <div class="col-span-3 premium-panel p-6 flex flex-col h-full overflow-hidden relative">
             <div class="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-orange-500 to-red-500 opacity-50"></div>
-            <h2 class="text-gray-300 font-medium text-sm mb-4 tracking-widest uppercase flex-shrink-0">Active IP Bans</h2>
+            <h2 class="text-gray-300 font-medium text-sm mb-4 tracking-widest uppercase flex-shrink-0">Recommended Blocks</h2>
             
-            <div id="ban-list" class="flex-1 min-h-0 overflow-y-auto space-y-3 mb-6 pr-2">
-                <div class="text-gray-600 text-center mt-4 text-sm font-light">No active bans</div>
+            <div id="block-list" class="flex-1 min-h-0 overflow-y-auto space-y-3 mb-6 pr-2">
+                <div class="text-gray-600 text-center mt-4 text-sm font-light">None yet</div>
             </div>
             
             <!-- Simulator Controls -->
             <div class="pt-4 flex-shrink-0">
                 <h3 class="text-gray-400 font-medium text-sm mb-3">Simulate Traffic</h3>
-                <div class="grid grid-cols-1 gap-3">
-                    <button onclick="simulate('dos')" class="w-full bg-gradient-to-r from-[#e85d04] to-[#dc2f02] hover:opacity-90 text-white font-medium py-2.5 rounded-full transition-all shadow-[0_0_15px_rgba(232,93,4,0.3)] text-sm">
-                        Simulate SYN Flood
-                    </button>
-                    <button onclick="simulate('portscan')" class="w-full bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2.5 rounded-full transition-all text-sm">
-                        Simulate Port Scan
-                    </button>
-                    <button onclick="simulate('normal')" class="w-full bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2.5 rounded-full transition-all text-sm">
-                        Generate Normal Traffic
-                    </button>
+                <p class="text-[11px] text-gray-500 mb-3">Flows are real held-out CICIDS2017 records. Scan and flood are synthetic packets.</p>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="simulate('portscan')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">Port scan</button>
+                    <button onclick="simulate('synflood')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">SYN flood</button>
+                    <button onclick="simulate('dos')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">DoS flow</button>
+                    <button onclick="simulate('bruteforce')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">Brute force</button>
+                    <button onclick="simulate('bot')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">Bot</button>
+                    <button onclick="simulate('webattack')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">Web attack</button>
+                    <button onclick="simulate('normal')" class="bg-[#1a1a1a] hover:bg-[#252525] border border-[#333] text-gray-300 font-medium py-2 rounded-full transition-all text-xs">Normal flow</button>
                 </div>
             </div>
         </div>
     </main>
 
     <script>
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-        let shapChartInstance = null;
+        const $ = id => document.getElementById(id);
+        const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+        const send = msg => ws.send(JSON.stringify(msg));
+        const simulate = type => send({ action: 'simulate', type });
+        const toggleSniffer = state => send({ action: 'toggle_sniffer', state });
+        const blocks = new Map();
+        let chart = null;
 
-        ws.onmessage = function(event) {
-            // Support both old raw JSON string formats and new dictionary typed formats
-            let data;
-            try {
-                data = JSON.parse(event.data);
-            } catch { return; }
+        // Everything shown goes through textContent, so event data is never parsed as HTML.
+        function node(className, text) {
+            const el = document.createElement('div');
+            el.className = className;
+            if (text !== undefined) el.textContent = text;
+            return el;
+        }
 
-            if (data.type === "raw_packet") {
-                handleRawPacket(data);
-            } else if (data.type === "status") {
-                console.log(data.msg);
-                const dot = document.getElementById('status-dot');
-                if (data.msg.includes('ACTIVE')) {
-                    dot.classList.replace('bg-orange-500', 'bg-green-500');
-                    dot.classList.replace('shadow-[0_0_10px_rgba(249,115,22,0.8)]', 'shadow-[0_0_10px_rgba(34,197,94,0.8)]');
-                    dot.classList.add('animate-pulse');
-                } else {
-                    dot.classList.replace('bg-green-500', 'bg-orange-500');
-                    dot.classList.replace('shadow-[0_0_10px_rgba(34,197,94,0.8)]', 'shadow-[0_0_10px_rgba(249,115,22,0.8)]');
-                    dot.classList.remove('animate-pulse');
-                }
-            } else if (data.type === "error") {
-                alert("ERROR: " + data.msg);
-                document.getElementById('live-toggle').checked = false;
-            } else {
-                handleNewFlow(data);
+        function prepend(feed, el, max) {
+            feed.prepend(el);
+            while (feed.children.length > max) feed.lastChild.remove();
+        }
+
+        ws.onmessage = ({ data }) => {
+            const event = JSON.parse(data);
+            if (event.type === 'raw_packet') showPacket(event);
+            else if (event.type === 'status') showStatus(event);
+            else if (event.type === 'detection') showDetection(event);
+            else if (event.type === 'error') {
+                alert(event.msg);
+                if ($('live-toggle')) $('live-toggle').checked = false;
             }
         };
 
-        function toggleSniffer(state) {
-            ws.send(JSON.stringify({ action: 'toggle_sniffer', state: state }));
+        function showStatus({ active, calibrated }) {
+            $('status-dot').style.backgroundColor = active ? '#22c55e' : '#f97316';
+            if ($('live-toggle')) $('live-toggle').checked = active;
+            if ($('calibration')) $('calibration').textContent = calibrated ? 'Rules + ML (calibrated)' : 'Rules only: run scripts.calibrate to enable ML';
         }
 
-        function simulate(type) {
-            ws.send(JSON.stringify({ action: 'simulate', type: type }));
+        function showPacket(p) {
+            const feed = $('packet-feed');
+            if (feed) prepend(feed, node('', `[${p.proto}] ${p.src} → ${p.dst} (${p.len}B)`), 50);
         }
 
-        function handleRawPacket(data) {
-            const feed = document.getElementById('packet-feed');
-            if (feed.innerHTML.includes("Waiting")) feed.innerHTML = "";
-            const el = document.createElement('div');
-            el.innerHTML = `<span class="text-green-500">[${data.proto}]</span> ${data.src} → ${data.dst} <span class="text-gray-500">(${data.len}B)</span>`;
-            feed.prepend(el);
-            if (feed.children.length > 50) feed.lastChild.remove();
+        function showDetection(d) {
+            const [border, text] = !d.is_threat ? ['border-l-green-500', 'text-green-400']
+                : d.detector === 'anomaly' ? ['border-l-yellow-500', 'text-yellow-400']
+                : ['border-l-red-500', 'text-red-400'];
+            const el = node(`alert-row p-4 rounded-xl bg-[#141414] border border-[#222] border-l-2 ${border} cursor-pointer hover:bg-[#1a1a1a]`);
+            const score = d.score === null ? '' : ` · score ${d.score.toFixed(2)}`;
+            el.append(node('font-medium text-gray-200', d.src_ip),
+                      node(`text-xs mt-1 ${text}`, `${d.prediction} · ${d.detector}${score}`));
+            if (d.mitre) el.append(node('text-[11px] text-gray-400 mt-1', `MITRE ${d.mitre}`));
+            el.append(node('text-[11px] text-gray-500 mt-1', d.true_label ? `${d.source} · dataset label: ${d.true_label}` : d.source));
+            el.onclick = () => explain(d);
+            prepend($('threat-feed'), el, 30);
+            if (d.block_recommended) recommendBlock(d);
         }
 
-        function handleNewFlow(data) {
-            const feed = document.getElementById('threat-feed');
-            const isThreat = data.prediction !== "Normal";
-            
-            const borderColor = isThreat ? "border-l-red-500" : "border-l-green-500";
-            const badgeBg = isThreat ? "bg-red-500/10 text-red-400 border-red-500/20" : "bg-green-500/10 text-green-400 border-green-500/20";
-            
-            const el = document.createElement('div');
-            el.className = `alert-row p-4 rounded-xl bg-[#141414] border border-[#222] border-l-2 ${borderColor} cursor-pointer hover:bg-[#1a1a1a] transition-all group`;
-            
-            let content = `
-            <div class="flex justify-between items-start mb-2">
-                <span class="font-medium text-gray-200 group-hover:text-white transition-colors">${data.src_ip}</span>
-                <span class="text-[10px] text-gray-500 bg-[#0a0a0a] px-2 py-1 rounded border border-[#222]">${data.latency_ms}ms</span>
-            </div>
-            <div class="flex items-center gap-2 mb-2">
-                <span class="text-xs px-2 py-0.5 rounded border ${badgeBg}">${data.prediction}</span>
-                <span class="text-xs text-gray-500">Conf: ${data.confidence}%</span>
-            </div>`;
-            
-            if (isThreat) {
-                content += `<div class="text-[11px] text-gray-400 mt-2 truncate">MITRE: ${data.mitre_tactic}</div>`;
-                if (data.mitigation) {
-                    content += `<div class="text-[11px] text-orange-500 mt-1">Action: ${data.mitigation.status}</div>`;
-                }
-            }
-
-            el.innerHTML = content;
-            el.onclick = () => renderShap(data);
-            
-            feed.prepend(el);
-            if (feed.children.length > 10) feed.lastChild.remove();
-            
-            if (isThreat) fetchBans();
+        function recommendBlock(d) {
+            blocks.delete(d.src_ip);
+            blocks.set(d.src_ip, d.prediction);
+            if (blocks.size > 30) blocks.delete(blocks.keys().next().value);
+            $('block-list').replaceChildren(...[...blocks].reverse().map(([ip, why]) => {
+                const row = node('bg-[#141414] border border-[#222] p-3 rounded-xl');
+                row.append(node('text-sm font-medium text-gray-300', ip), node('text-[11px] text-gray-500', why));
+                return row;
+            }));
         }
 
-        function renderShap(data) {
-            document.getElementById('shap-target').classList.add('hidden');
-            const ctx = document.getElementById('shapChart');
-            ctx.classList.remove('hidden');
-
-            if (!data.shap_values || data.shap_values.length === 0) {
-                document.getElementById('shap-target').innerHTML = "No SHAP values available for normal traffic.";
-                document.getElementById('shap-target').classList.remove('hidden');
-                ctx.classList.add('hidden');
+        function explain(d) {
+            const canvas = $('shapChart'), target = $('shap-target');
+            if (chart) { chart.destroy(); chart = null; }
+            const hasShap = d.explanation.length > 0;
+            canvas.classList.toggle('hidden', !hasShap);
+            target.classList.toggle('hidden', hasShap);
+            if (!hasShap) {
+                let lines = Object.entries(d.evidence).map(([k, v]) => `${k}: ${v}`);
+                if (!lines.length) lines = [d.detector === 'anomaly'
+                    ? 'Unlike the benign traffic seen in training. Review manually.' : 'Nothing suspicious.'];
+                target.replaceChildren(...lines.map(t => node('text-gray-300 my-1', t)));
                 return;
             }
-
-            const labels = data.shap_values.map(v => v.feature);
-            const impacts = data.shap_values.map(v => v.impact);
-
-            if (shapChartInstance) shapChartInstance.destroy();
             Chart.defaults.color = '#888';
-            Chart.defaults.font.family = "'Inter', sans-serif";
-            shapChartInstance = new Chart(ctx, {
+            chart = new Chart(canvas, {
                 type: 'bar',
                 data: {
-                    labels: labels,
+                    labels: d.explanation.map(e => `${e.feature} = ${Number(e.value.toPrecision(4))}`),
                     datasets: [{
-                        label: 'Feature Impact', data: impacts,
-                        backgroundColor: 'rgba(232, 93, 4, 0.8)', borderColor: 'rgb(232, 93, 4)',
-                        borderWidth: 1, borderRadius: 4
+                        data: d.explanation.map(e => e.impact), borderRadius: 4,
+                        backgroundColor: d.explanation.map(e => e.impact > 0 ? '#e85d04' : '#3b82f6')
                     }]
                 },
                 options: {
-                    indexAxis: 'y', responsive: true,
-                    scales: { x: { grid: { color: '#1a1a1a' } }, y: { grid: { display: false } } },
+                    indexAxis: 'y',
+                    scales: { x: { title: { display: true, text: `SHAP: effect on P(${d.prediction})` }, grid: { color: '#1a1a1a' } }, y: { grid: { display: false } } },
                     plugins: { legend: { display: false } }
                 }
             });
         }
-
-        async function fetchBans() {
-            const res = await fetch('/api/v1/bans');
-            const data = await res.json();
-            const list = document.getElementById('ban-list');
-            list.innerHTML = "";
-            if (data.banned_ips.length === 0) {
-                list.innerHTML = `<div class="text-gray-600 text-center mt-4 text-sm font-light">No active bans</div>`;
-                return;
-            }
-            data.banned_ips.forEach(ban => {
-                list.innerHTML += `
-                <div class="bg-[#141414] border border-[#222] p-3 rounded-xl flex justify-between items-center">
-                    <div><div class="text-sm font-medium text-gray-300">${ban.ip}</div>
-                    <div class="text-[11px] text-gray-500">${ban.reason}</div></div>
-                    <div class="text-xs text-orange-600 bg-orange-600/10 px-2 py-1 rounded">${ban.time_remaining_min}m</div>
-                </div>`;
-            });
-        }
-        fetchBans();
     </script>
 </body>
 </html>

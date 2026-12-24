@@ -1,90 +1,121 @@
-# 🛡️ Aegis-NIDS |  Hybrid Network Intrusion Detection System
+# Aegis-NIDS
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)
-![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)
-![Machine Learning](https://img.shields.io/badge/ML_Engine-LCCDE_%7C_IsolationForest-ff69b4.svg)
-![Networking](https://img.shields.io/badge/Networking-Scapy-F28D1A.svg)
-![Deployed](https://img.shields.io/badge/Deployed-Docker_%7C_Render-2496ED.svg)
+A hybrid network intrusion detection system. It captures live packets, detects attacks with behaviour rules and machine learning, and explains each result on a real-time dashboard.
+
+![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Aegis-NIDS** is a production-grade, dual-tier Hybrid Network Intrusion Detection & Prevention System (NIDS/NIPS). It bridges the gap between raw network data engineering and advanced Machine Learning inference, providing sub-15ms real-time threat detection and automated kernel-level mitigation.
-
----
-
-## 🏗️ System Architecture
-
-The system operates on a highly concurrent architecture, utilizing daemonized network tapping and bidirectional WebSockets to stream inference results to a React-style SOC dashboard.
-
 ```mermaid
-flowchart TD
-    A[Wi-Fi / Ethernet Interface] -->|Raw TCP/UDP Packets| B(Scapy Live Sniffer)
-    B -->|Time-Window Aggregation| C{Feature Extractor}
-    C -->|78 Flow Features| D[LCCDE Supervised Engine]
-    C -->|78 Flow Features| E[Zero-Day Unsupervised Engine]
-    
-    D -->|Known Threats| F{Decision Matrix}
-    E -->|Anomalies| F
-    
-    F -->|Threat Detected| G[Active Defense Module]
-    F -->|Telemetry| H[FastAPI WebSockets]
-    
-    G -->|iptables / pfctl| I[Kernel Firewall]
-    H -->|JSON Stream| J[SOC Web Dashboard]
+flowchart LR
+    A[Live packets or pcap] --> B[Half-open connection rules]
+    A --> C[Flow table]
+    C --> D[Connection rules]
+    C -->|22 features| E{Fits local baseline?}
+    E -->|yes| N[Normal]
+    E -->|no| F[Random forest]
+    F -->|attack| H[SHAP explanation]
+    F -->|not a known attack| G[Anomaly hint]
+    B & D & G & H --> W[WebSocket dashboard]
 ```
 
----
+## What it detects
 
-## 🧠 Theoretical Foundations
+| Attack | How |
+|---|---|
+| Port scan, host sweep, SYN flood | Connection attempts that never complete, in a 10 s window |
+| Login brute force, connection flood, slow HTTP DoS | Many connections from one source to one service |
+| DoS, brute force, bot, web attack flows | Random forest trained on CICIDS2017, explained with SHAP |
+| Unusual flows | Gaussian mixture model of normal traffic; low-severity hints only |
 
-Aegis-NIDS moves beyond standard binary classification (Normal vs. Attack) by implementing a multi-tiered Machine Learning architecture designed for high-accuracy and explainability.
+Aegis only detects. It recommends sources to block but never changes your firewall.
 
-### 1. LCCDE: Local Cascade Classifier Decision Ensemble (Tier 1)
-For known threats (DDoS, Brute Force, Web Attacks, PortScans), the system utilizes an ensemble approach based on the LCCDE framework. By cascading decision trees (e.g., Random Forests, XGBoost), the model mathematically isolates the unique feature clusters of specific attacks, maintaining high precision and preventing false positives on standard background traffic.
+## Results
 
-### 2. Zero-Day Anomaly Detection (Tier 2)
-Supervised models fail against novel, unseen attacks. To counter this, Aegis-NIDS runs a parallel **Isolation Forest** (Unsupervised Learning). This algorithm builds trees that explicitly isolate data points. If a network flow requires very few splits to be isolated, it is mathematically anomalous. If the anomaly score drops below `-0.1`, it is flagged as a Zero-Day threat (e.g., MITRE T1190).
+### Live attacks
 
-### 3. SHAP: Shapley Additive exPlanations (XAI)
-Cybersecurity requires auditability. When a packet is flagged, the system passes the feature vector through a SHAP Explainer. Based on cooperative game theory, SHAP calculates the exact marginal contribution of each network feature (e.g., `Flow IAT Mean`, `Bwd Packet Length Std`) to the final prediction, generating a Log-Odds graph for the analyst.
+`tests/lab` runs real tools against the live sniffer in a private Docker network, alongside normal browsing, downloads, DNS and SSH. Over the final four runs:
 
----
+- **Attacks:** 24 of 24 caught. Each run had `nmap -sS`, `nmap -sT`, SSH brute force, slowloris, an HTTP connection flood and an `hping3` SYN flood.
+- **Normal traffic:** 1 false alert (from the classifier) and 15 low-severity anomaly hints in 575 flows.
 
-## 🚀 Key Features
+The lab is small, and the rules were tuned on earlier runs of the same attacks. In some earlier runs the brute-force script quit after about 9 to 16 attempts and was missed: fewer than 10 login connections a minute stays under the rule.
 
-* **Real-Time Network Tapping:** Hooks directly into `en0`/`eth0` to parse live packet headers and compute bidirectional flow statistics.
-* **Active Intrusion Prevention:** Automatically drops packets at the OS kernel level using `iptables` or `pfctl` when confidence thresholds are breached.
-* **Glassmorphism SOC Dashboard:** A premium, dark-mode web interface displaying live feeds, SHAP graphs, and active ban lists.
-* **Environment-Aware Deployment:** Seamlessly transitions between a local hardware-tapping environment and a safe cloud-deployment environment via Feature Flags.
+### CICIDS2017, 5,442 held-out flows
 
----
+| Class | Precision | Recall | Flows |
+|---|---|---|---|
+| Benign | 0.996 | 0.999 | 2,499 |
+| DoS | 0.999 | 0.997 | 2,482 |
+| Brute force | 0.996 | 1.000 | 276 |
+| Bot | 1.000 | 0.993 | 148 |
+| Web attack | 0.944 | 0.919 | 37 |
 
-## 💻 Local Development (Live Network Tapping)
+Attack recall is 99.7% at a 0.12% false positive rate. Duplicates were removed before splitting, and thresholds were set on a separate validation split.
 
-To run the system locally and physically intercept your computer's live internet traffic, you must run the backend with Administrator (`sudo`) privileges.
+### Unseen attacks
+
+With an attack family left out of training, the classifier finds almost none of it (0–3%). The anomaly tier does better, but it is unstable. Over five random seeds, at about 2% false positives, it flagged:
+
+| DoS | Brute force | Bot | Web attack |
+|---|---|---|---|
+| 67–98% | 42–99% | 6–97% | 44–50% |
+
+Treat it as a hint, not as zero-day detection.
+
+## Lessons from testing
+
+- **High dataset scores did not carry over to live traffic.** With no local baseline, the models flagged about 85% of normal lab flows. A baseline from 159 local flows cut that to about 2–4%. So the ML tiers stay off in live mode until you calibrate.
+- **Most "web attack" flows in the dataset sample are empty.** They have no payload, so a model learns "idle connection", not "web attack". Aegis only trains on and scores two-way flows that carry data.
+
+## Run it
 
 ```bash
-# 1. Install Dependencies
-pip3 install -r requirements.txt
-
-# 2. Start the Server with Sudo (Required for Scapy network tapping)
-sudo python3 -m uvicorn src.api.main:app --port 8080
+pip install -r requirements.txt
+sudo python3 -m uvicorn src.api.main:app --port 8080   # sudo is for packet capture
 ```
-* Navigate to `http://localhost:8080`.
-* Toggle the **"Live Tap"** switch in the top right corner to begin capturing raw Wi-Fi packets and routing them through the ML pipeline.
 
----
+Open http://localhost:8080. **Live Tap** starts capturing. The simulator buttons replay real held-out CICIDS2017 flows, or synthetic scan and flood packets, and need no sudo. Set `AEGIS_IFACE` to choose a network interface.
 
-## ☁️ Cloud Deployment 
+**Calibrate** to turn on the ML tiers. Record at least 100 normal flows while nothing is attacking you, then restart the server:
 
-When deploying to a Platform-as-a-Service (PaaS) like Render or Heroku, the application runs inside an isolated Docker container without `sudo` privileges, which naturally blocks hardware network tapping.
+```bash
+sudo tcpdump -i en0 -s 100 -w normal.pcap
+python -m scripts.calibrate normal.pcap
+```
 
-To ensure a flawless deployment for demonstrations and portfolio reviews, simply set the following environment variable in your cloud provider:
-* **Key:** `CLOUD_DEMO_MODE`
-* **Value:** `True`
+**Analyse a recording:**
 
-**Result:** The FastAPI server will dynamically adapt the UI, hiding the hardware-dependent "Live Tap" controls and presenting a pristine, Simulator-driven dashboard.
+```bash
+python -m scripts.analyze_pcap traffic.pcap
+```
 
----
+**Retrain:**
 
-## 📝 Development Note: Training Weights
-*Note: To ensure this repository can be instantly deployed and tested without requiring a 4-hour training cycle on the 300GB CICIDS2017 dataset, the included `.pkl` models are serialized with distinct mathematical boundaries to facilitate the UI Attack Simulator. To deploy this system in a real-world enterprise environment, simply point `scripts/train_pipeline.py` to the authentic CICIDS2017 CSV files and execute a full training epoch.*
+```bash
+python -m scripts.train_pipeline CICIDS2017.csv
+```
+
+## Test
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                      # includes recorded traffic from real attack tools
+
+# Live exam (needs Docker): calibrate on normal traffic, then attack
+tests/lab/run.sh record benign
+python -m scripts.calibrate data/lab/benign.pcap --out data/lab/baseline.joblib
+tests/lab/run.sh live attacks
+python tests/lab/check.py data/lab/attacks.jsonl
+```
+
+## Limitations
+
+- The dashboard and API have no login. Keep them on localhost.
+- Payloads are not inspected, so a single malicious request is not detected. There is no UDP scan rule.
+- Slow or widely distributed attacks can stay under the thresholds, and source addresses can be spoofed.
+- An attack that looks like your baseline is treated as normal by the ML tiers. The rules still apply.
+- The training sample has no timestamps, so the split is random rather than by day, which tends to flatter the scores.
+
+## Credits
+
+Trained on a sample of [CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) from the Canadian Institute for Cybersecurity (Sharafaldin, Lashkari and Ghorbani, ICISSP 2018), as distributed with [Western OC2 Lab's IDS repository](https://github.com/Western-OC2-Lab/Intrusion-Detection-System-Using-Machine-Learning).

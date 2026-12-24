@@ -1,0 +1,158 @@
+{
+  "dataset": "CICIDS2017",
+  "features": [
+    "flow_duration_us",
+    "fwd_packets",
+    "bwd_packets",
+    "fwd_bytes",
+    "bwd_bytes",
+    "fwd_len_max",
+    "fwd_len_mean",
+    "fwd_len_std",
+    "bwd_len_max",
+    "bwd_len_mean",
+    "bwd_len_std",
+    "bytes_per_s",
+    "packets_per_s",
+    "flow_iat_mean",
+    "flow_iat_std",
+    "flow_iat_max",
+    "fwd_iat_mean",
+    "fwd_iat_std",
+    "fwd_iat_max",
+    "bwd_iat_mean",
+    "bwd_iat_std",
+    "bwd_iat_max"
+  ],
+  "sklearn": "1.9.1",
+  "attack_threshold": 0.5301055225320787,
+  "anomaly_threshold": 11.729907775747126,
+  "metrics": {
+    "test_flows": 5442,
+    "false_positive_rate": 0.0012,
+    "attack_recall": 0.9969,
+    "false_positive_rate_with_anomaly_tier": 0.02441,
+    "per_class": {
+      "BENIGN": {
+        "precision": 0.9964,
+        "recall": 0.9988,
+        "f1-score": 0.9976,
+        "support": 2499.0
+      },
+      "DoS": {
+        "precision": 0.9992,
+        "recall": 0.9972,
+        "f1-score": 0.9982,
+        "support": 2482.0
+      },
+      "BruteForce": {
+        "precision": 0.9964,
+        "recall": 1.0,
+        "f1-score": 0.9982,
+        "support": 276.0
+      },
+      "Bot": {
+        "precision": 1.0,
+        "recall": 0.9932,
+        "f1-score": 0.9966,
+        "support": 148.0
+      },
+      "WebAttack": {
+        "precision": 0.9444,
+        "recall": 0.9189,
+        "f1-score": 0.9315,
+        "support": 37.0
+      },
+      "macro avg": {
+        "precision": 0.9873,
+        "recall": 0.9816,
+        "f1-score": 0.9844,
+        "support": 5442.0
+      },
+      "weighted avg": {
+        "precision": 0.9974,
+        "recall": 0.9974,
+        "f1-score": 0.9974,
+        "support": 5442.0
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "BENIGN",
+        "DoS",
+        "BruteForce",
+        "Bot",
+        "WebAttack"
+      ],
+      "rows_true_cols_predicted": [
+        [
+          2496,
+          2,
+          1,
+          0,
+          0
+        ],
+        [
+          5,
+          2475,
+          0,
+          0,
+          2
+        ],
+        [
+          0,
+          0,
+          276,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          147,
+          0
+        ],
+        [
+          3,
+          0,
+          0,
+          0,
+          34
+        ]
+      ]
+    },
+    "unseen_family_detection": {
+      "DoS": {
+        "flows": 12409,
+        "classifier": 0.003,
+        "anomaly": 0.975,
+        "either": 0.976
+      },
+      "BruteForce": {
+        "flows": 1380,
+        "classifier": 0.0,
+        "anomaly": 0.601,
+        "either": 0.601
+      },
+      "Bot": {
+        "flows": 738,
+        "classifier": 0.0,
+        "anomaly": 0.07,
+        "either": 0.07
+      },
+      "WebAttack": {
+        "flows": 187,
+        "classifier": 0.027,
+        "anomaly": 0.193,
+        "either": 0.214
+      },
+      "Infiltration": {
+        "flows": 30,
+        "classifier": 0.0,
+        "anomaly": 1.0,
+        "either": 1.0
+      }
+    }
+  }
+}
